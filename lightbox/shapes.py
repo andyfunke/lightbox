@@ -31,6 +31,19 @@ def problems(shapes, cards, edges, outputs=None):
     out = []
     for n, d in defs.items():
         out += example_problems(n, d)
+    calls = (shapes or {}).get("calls")
+    if calls is not None:
+        for c in cards:
+            e = calls.get(c)
+            if not isinstance(e, dict) or not e.get("function") or e.get("form") not in ("positional", "single_object") or not isinstance(e.get("args"), list):
+                out.append("calls: %s needs function, form (positional or single_object) and args" % c)
+                continue
+            out += ["calls: %s arg names undefined shape %s" % (c, a.get("definition")) for a in e["args"] if a.get("definition") not in defs and a.get("definition") not in TYPES]
+            if e.get("returns") not in defs:
+                out.append("calls: %s returns undefined shape %s" % (c, e.get("returns")))
+    for r, rc in ((shapes or {}).get("recipes") or {}).items():
+        if not isinstance(rc, dict) or not rc.get("text") or "example" not in rc:
+            out.append("recipes: %s needs text and example" % r)
     for a, b in edges:
         k = "%s>%s" % (a, b)
         names = em.get(k) or []

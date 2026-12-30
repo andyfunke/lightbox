@@ -378,3 +378,27 @@ def test_gap_at_ticket_opening_with_no_supplier_ends_naming_field():
 
 def test_zz_visit_count_report(capsys):
     print("nodes visited by tests in this process:", VISITS[0])
+
+
+def test_wiring_check_over_every_ticket_at_the_floor_names_the_one_dangling_name():
+    w = track(N, width=200)
+    w["scopes"] = {"cards": ["Card"], "edges": []}
+    w["rule_cards"] = {"Q01": None, "Q02": None}
+    mid = "n%07d" % (N // 2)
+    for n, v in w["nodes"].items():
+        v["mode"] = "model"
+        v["loaded"] = {"rules": {"Q01": "text"}, "cards": ["Card"]}
+        v["instruction"] = "do it"
+    w["nodes"][mid]["instruction"] = "also follow Q02"
+    term = []
+    b = mk(w, terminals=term)
+    faults = b.check_wiring()
+    assert faults == [(mid, [("rule", "Q02")])]
+    t = term[-1]
+    assert t["cause"] == "wiring_fault" and t["key"] == mid and "Q02" in t["why"]
+    w2 = track(N, width=200)
+    w2["scopes"], w2["rule_cards"] = w["scopes"], w["rule_cards"]
+    for v in w2["nodes"].values():
+        v["mode"], v["loaded"], v["instruction"] = "model", {"rules": {"Q01": "t", "Q02": "t"}, "cards": ["Card"]}, "follow Q02 and Q01 on Card"
+    assert mk(w2).check_wiring() == []
+    VISITS[0] += 2 * len(w["nodes"])

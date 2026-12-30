@@ -90,11 +90,19 @@ def in_fields(c):
 
 
 def r_missing(c):
+    """A missing item must name the rule it blocks (a rule id of this run). An item with none is a wish: dropped and logged."""
     m = c.payload.get("missing")
     if not isinstance(m, list) or not all(isinstance(x, str) and x for x in m):
         return "reply lacks the `missing` list (use [] when nothing is missing)"
-    if m:
-        return "missing: %s" % (m,)
+    import re
+    ids = set(c.box.W.get("rule_cards", {}))
+    real, wish = [], []
+    for x in m:
+        (real if any(t in ids for t in re.findall(r"[A-Za-z]+\d+", x)) else wish).append(x)
+    if wish:
+        c.box._w({"t": "wish", "node": c.node, "items": wish})
+    if real:
+        return "missing: %s" % (real,)
 
 
 def ports_ok(c):

@@ -13,6 +13,8 @@ def emission(call, value, reply=None):
 
 def run(box, carrier, host, workers=8):
     """carrier(frame) -> reply dict; it raises when the worker is gone. Returns the box outcome."""
+    if hasattr(box, "check_wiring") and box.check_wiring():
+        return box.finish()
     asked, pending = set(), {}      # pending keeps insertion order
     pool = ThreadPoolExecutor(workers)
     try:

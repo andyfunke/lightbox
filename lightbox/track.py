@@ -10,7 +10,7 @@ when nothing is open), so they are not kinds.
 """
 ENV = ("Reply one JSON object: ticket (copy it exactly), evidence (one sentence on what you did), consumed true, "
        "output (the output name below), revision (copy it), current true, value (as described), missing (a list of what you needed "
-       "and were not given: names of the `needs` ports or facts; [] when nothing). Never guess a missing item; list it.")
+       "and were not given; [] when nothing). Begin each item with the rule id it blocks (for example \"R05: ...\"): an item that names no rule is a wish and is dropped. Never guess a missing item; list it.")
 M, W = "model", "wire"
 REFS = " `loaded.reference_rules` holds the other rules, for reading only: the rule you are given may refer to them; write nothing that covers them."
 SHAPES = (" `needs.shapes` fixes the JSON layout of every boundary between cards (fields, types, an example). Follow it exactly; "
@@ -71,6 +71,41 @@ ARIADNE = dict(doc="Name the first cause of the red row from the red row, what w
 EFFORT = ["low", "low", "normal"]
 
 
+def _select(shapes, card, cards, extra=()):
+    """Plain code: the definitions and recipes a card's own edges, output and calls reach (ROOT: every edge, output and call),
+    then whatever those mention, until nothing new. Returns (definitions, recipes) names."""
+    from .wiring import _rx, _walk
+    defs, rec = shapes.get("definitions") or {}, shapes.get("recipes") or {}
+    rx = _rx(set(defs))
+    seed = set()
+    for e, names in (shapes.get("edges") or {}).items():
+        if card == "ROOT" or card in e.split(">"):
+            seed |= set(names)
+    for c, d in (shapes.get("outputs") or {}).items():
+        if card == "ROOT" or c == card:
+            seed.add(d)
+    for c, call in (shapes.get("calls") or {}).items():
+        if card == "ROOT" or c == card:
+            seed |= {a["definition"] for a in call.get("args", [])} | {call.get("returns")}
+    sel, rsel = {d for d in seed | set(extra) if d in defs}, set()
+    def ments(x):
+        got = set()
+        if rx:
+            _walk(x, lambda s: got.update(m.group(1) for m in rx.finditer(s)))
+        return got
+    while True:
+        n = (len(sel), len(rsel))
+        for d in list(sel):
+            sel |= ments(defs[d])
+        for r, v in rec.items():
+            if r not in rsel and (ments(v) & sel):
+                rsel.add(r)
+        for r in list(rsel):
+            sel |= ments(rec[r])
+        if (len(sel), len(rsel)) == n:
+            return sel, rsel
+
+
 def build(spec, kinds=KINDS):
     """spec: {cards, edges, modules{card: file}, rules{id: {text, card|None}}}. Returns the wiring."""
     cards, edges, rules = spec["cards"], [tuple(e) for e in spec.get("edges", [])], spec["rules"]
@@ -129,10 +164,52 @@ def build(spec, kinds=KINDS):
         nodes[a] = dict(kind="ariadne", op="ariadne.audit", scope=nodes[n]["scope"], mode=M, output="cause", side=True, heals=n,
                         instruction=ARIADNE["doc"] + " Output name: cause. " + ENV, shape={"value": "dict"}, checks=STD, loaded={}, needs={})
         nodes[n]["ariadne"] = a
+    sh = spec.get("shapes") or {}
+    full = {k: sh[k] for k in ("definitions", "edges", "calls", "recipes") if k in sh}
+    from .wiring import _rx, _walk
+    rrx = _rx(set(rules))
+    def rule_ments(x):
+        got = set()
+        if rrx:
+            _walk(x, lambda t: got.update(m.group(1) for m in rrx.finditer(t)))
+        return got
+    full_rules = rule_ments(full)
+    for v in nodes.values():
+        if v["mode"] == M and not v.get("side"):
+            ld = v["loaded"]
+            ld["cards"] = list(cards)
+            if v["kind"] == "hecate" and sh.get("definitions"):
+                extra, rrx2, drx = set(), _rx(set(sh["definitions"])), _rx(set(sh["definitions"]))
+                while True:
+                    ds, rs = _select(sh, v["scope"], cards, extra)
+                    texts = [ld.get("rules"), ld.get("reference_rules"), ld.get("context"), v["instruction"]]
+                    for r_ in rule_ments(texts + [sh["definitions"][d] for d in ds]) - set(ld.get("rules", {})) - set(ld.get("reference_rules", {})):
+                        ld.setdefault("reference_rules", {})[r_] = rules[r_]["text"]
+                    got = set()
+                    _walk(texts, lambda t: got.update(m.group(1) for m in drx.finditer(t)))
+                    if got <= ds:
+                        break
+                    extra |= got
+                own = {"definitions": {d: sh["definitions"][d] for d in sh["definitions"] if d in ds},
+                       "recipes": {r: sh["recipes"][r] for r in (sh.get("recipes") or {}) if r in rs},
+                       "edges": {e: n for e, n in (sh.get("edges") or {}).items() if v["scope"] == "ROOT" or v["scope"] in e.split(">")}}
+                if (sh.get("calls") or {}):
+                    own["calls"] = {c: x for c, x in sh["calls"].items() if v["scope"] in ("ROOT", c)}
+                ld["shapes"] = own
+                v["instruction"] += " `loaded.shapes` fixes the JSON layout of the boundaries this card touches (fields, types, an example); where a case names a field or a value, take it from there."
+            have = set(ld.get("rules", {})) | set(ld.get("reference_rules", {}))
+            full_shapes = "shapes" in v["needs"] and bool(full)
+            while True:
+                found = rule_ments([ld.get("rules"), ld.get("reference_rules"), ld.get("context"), ld.get("shapes"), v["instruction"]]) | (full_rules if full_shapes else set())
+                new = found - have
+                if not new:
+                    break
+                ld.setdefault("reference_rules", {}).update({r: rules[r]["text"] for r in new})
+                have |= new
     for v in nodes.values():
         if v["mode"] == M:
             v["effort"] = list(EFFORT)
             v["require"] = [p for p, ids in v["needs"].items() if ids]      # fields this receiver needs from its wires
             if not v.get("side"):
                 v["in"] = list(v.get("in", [])) + ["in.fields"]
-    return {"nodes": nodes, "wires": wires, "deliver": ["deliver:ROOT"], "rule_cards": {r: v.get("card") for r, v in rules.items()}, "scopes": {"cards": cards, "edges": ["%s>%s" % e for e in edges]}}
+    return {"nodes": nodes, "wires": wires, "deliver": ["deliver:ROOT"], "rule_cards": {r: v.get("card") for r, v in rules.items()}, "shapes": full, "scopes": {"cards": cards, "edges": ["%s>%s" % e for e in edges]}}

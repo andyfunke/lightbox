@@ -46,7 +46,7 @@ def port_contract(f, h):
     sh = s.get("shapes") or {}
     edges = [tuple(e) for e in f["loaded"]["crossings"]]
     missing = problems(sh, s["cards"], edges, sh.get("outputs")) if edges else []
-    return {"ports": ["%s>%s" % e for e in edges], "shapes": {"definitions": sh.get("definitions") or {}, "edges": sh.get("edges") or {}}, "missing": missing}
+    return {"ports": ["%s>%s" % e for e in edges], "shapes": {k: sh[k] for k in ("definitions", "edges", "calls", "recipes") if k in sh}, "missing": missing}
 
 
 def epochs(f, h):

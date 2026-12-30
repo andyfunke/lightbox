@@ -258,8 +258,13 @@ class Box:
         miss = payload.get("missing") if isinstance(payload, dict) else None
         if isinstance(miss, list) and miss and all(isinstance(x, str) for x in miss):
             sup = []
+            import re
+            ids = set(self.W.get("rule_cards", {}))
             for f in miss:                                  # the worker named what it lacked: code finds the node that supplies it
-                src = spec.get("needs", {}).get(f)
+                if not any(t in ids for t in re.findall(r"[A-Za-z]+\d+", f)):
+                    continue                                # no rule named: a wish, dropped (the check logged it)
+                port = next((p for p in spec.get("needs", {}) if re.search(r"\b%s\b" % re.escape(p), f)), None)
+                src = spec.get("needs", {}).get(port) if port else None
                 if not src:
                     self._w({"t": "fail", "node": n, "why": why, "hash": ph, "target": None, "healing_used": 0})
                     call["state"] = DROPPED
@@ -395,6 +400,29 @@ class Box:
 
     def waiting_for(self):
         return {n: [self.wire[w]["lights"] for w in self.wires_of.get(n, ())] for n in self.ringing()}
+
+    def check_wiring(self):
+        """Before any worker is called: every rule, definition and card name a model ticket mentions must resolve to text inside it.
+        One that does not is a wiring fault (not a spec gap) and ends the run naming the ticket and the name. Returns the faults."""
+        from . import wiring
+        W = self.W
+        if "scopes" not in W:
+            return []
+        uni = wiring.universe(W, W.get("shapes"))
+        out = []
+        for n, v in self.nodes.items():
+            if v.get("mode") != "model" or v.get("side"):
+                continue
+            frame = {"loaded": v.get("loaded"), "instruction": v.get("instruction")}
+            if "shapes" in (v.get("needs") or {}) and W.get("shapes"):
+                frame["needs"] = {"shapes": {"shapes": W["shapes"]}}
+            d = wiring.dangling(frame, uni)
+            if d:
+                out.append((n, d))
+        if out:
+            n, d = out[0]
+            self._terminal(n, "wiring_fault", "ticket %s mentions %s but carries no text for %s" % (n, ", ".join(x[1] for x in d), "it" if len(d) == 1 else "them"))
+        return out
 
     def abandon(self, node, cause):
         """The worker crashed, timed out or never answered; the call drops."""

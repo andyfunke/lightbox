@@ -146,7 +146,7 @@ def test_worker_missing_list_stops_the_particle_and_routes_to_supplier_then_term
     w, b, car = mk()
     def lacks(f):
         e = envelope_for(f)
-        e["missing"] = ["sentences"]
+        e["missing"] = ["R01: the sentences are not in the ticket"]
         return e
     from tests.toy import envelope
     def envelope_for(f):
@@ -164,12 +164,12 @@ def test_worker_missing_a_field_no_node_supplies_is_a_spec_gap():
     w, b, car = mk()
     from tests.toy import envelope
     def lacks(f):
-        e = envelope(f, car.value("hecate", "Authority", f)); e["output"] = "case_list"; e["missing"] = ["the lexicon"]
+        e = envelope(f, car.value("hecate", "Authority", f)); e["output"] = "case_list"; e["missing"] = ["R01: the lexicon"]
         return e
     car.bad = {"hecate:Authority": [lacks]}
     assert run(b, car, PyHost()) == "terminal"
     t = list(b.knot.records())[-1]
-    assert t["cause"] == "spec_gap" and "the lexicon" in t["why"]
+    assert t["cause"] == "spec_gap" and "lexicon" in t["why"]
 
 
 def test_empty_missing_with_complete_fields_transmits():
@@ -240,3 +240,46 @@ def test_root_nodes_carry_the_cards_rules_as_reference_only():
         assert set(L["rules"]) == {"R03"} and set(L["reference_rules"]) == {"R01", "R02"}
         assert "reference_rules" in w["nodes"][k + ":ROOT"]["instruction"]
     assert "reference_rules" not in w["nodes"]["hecate:Authority"]["loaded"]
+
+
+def test_missing_item_naming_no_rule_is_a_wish_dropped_and_logged():
+    w, b, car = mk()
+    car.follow = True
+    from tests.toy import envelope
+    def wish(f):
+        e = envelope(f, car.value("hecate", "Authority", f)); e["output"] = "case_list"; e["missing"] = ["a nicer font"]
+        return e
+    car.bad = {"hecate:Authority": [wish]}
+    assert run(b, car, PyHost()) == "delivered"
+    assert any(r["t"] == "wish" and r["items"] == ["a nicer font"] for r in b.knot.records())
+
+
+def test_hecate_tickets_carry_their_cards_definitions_and_every_card_name():
+    w = track.build(SPEC)
+    for n, v in w["nodes"].items():
+        if v["kind"] == "hecate":
+            L = v["loaded"]
+            assert "token" in L["shapes"]["definitions"] and L["cards"] == SPEC["cards"]
+            assert "loaded.shapes" in v["instruction"]
+
+
+def test_old_root_ticket_naming_Q01_fails_the_wiring_check():
+    from lightbox import wiring
+    uni = {"rule": {"Q01", "Q02"}, "definition": set(), "card": {"A"}}
+    old = {"loaded": {"rules": {"R01": "Follow Q01 then Q02", "R02": "x"}, "cards": ["A"]}}
+    assert wiring.dangling(old, uni) == [("rule", "Q01"), ("rule", "Q02")]
+    assert wiring.dangling({"loaded": {"rules": {"Q01": "Follow Q02", "Q02": "x"}, "cards": ["A"]}}, uni) == []
+
+
+def test_dangling_name_is_refused_before_any_worker_is_called():
+    w = track.build(SPEC)
+    w["nodes"]["testgen:Reader"]["loaded"]["rules"]["R02"] += " See token and Authority and R01."
+    w["nodes"]["testgen:Reader"]["loaded"].pop("cards")
+    w["nodes"]["testgen:Reader"]["loaded"].pop("reference_rules", None)
+    b = Box(w, run="dangle")
+    calls = []
+    assert run(b, lambda f: calls.append(f) or {}, PyHost()) == "terminal"
+    assert calls == []
+    t = list(b.knot.records())[-1]
+    assert t["t"] == "terminal" and t["cause"] == "wiring_fault" and t["key"] == "testgen:Reader"
+    assert "R01" in t["why"] and "testgen:Reader" in t["why"]
