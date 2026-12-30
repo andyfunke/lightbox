@@ -3,6 +3,7 @@ import random
 from lightbox.knot import canon, sha
 
 CHECKS = ["R.bound", "R.output", "R.revision", "R.current"]
+CHECKS_S, SHAPE = CHECKS, {"value": "nonempty_str"}
 
 
 def track(n, width=50, seed=1, fan=2, rules=None):
@@ -13,8 +14,8 @@ def track(n, width=50, seed=1, fan=2, rules=None):
         layer = []
         for _ in range(min(width, n - i)):
             nid = "n%07d" % i
-            nodes[nid] = {"op": "x", "output": "out_" + nid, "checks": list(CHECKS),
-                          "shape": {"value": "nonempty_str"}, "frame": {"rules": dict(rules or {})}}
+            nodes[nid] = {"op": "x", "output": "out_" + nid, "checks": CHECKS_S,
+                          "shape": SHAPE, "loaded": {}, "needs": {}}
             if layers:
                 parents = rnd.sample(layers[-1], min(fan, len(layers[-1])))
                 wires.append({"id": "w" + nid, "lights": parents, "releases": [nid]})
@@ -23,7 +24,7 @@ def track(n, width=50, seed=1, fan=2, rules=None):
         layers.append(layer)
     used = {l for w in wires for l in w["lights"]}
     sinks = [x for x in nodes if x not in used]
-    nodes["END"] = {"op": "end", "output": "out_END", "checks": list(CHECKS), "shape": {"value": "nonempty_str"}, "frame": {}}
+    nodes["END"] = {"op": "end", "output": "out_END", "checks": CHECKS_S, "shape": SHAPE, "loaded": {}, "needs": {}}
     wires.append({"id": "wEND", "lights": sinks, "releases": ["END"]})
     return {"nodes": nodes, "wires": wires, "deliver": ["END"]}
 
@@ -31,7 +32,7 @@ def track(n, width=50, seed=1, fan=2, rules=None):
 def payload(call, **over):
     f = call["frame"]
     p = {"ticket": f["ticket"], "evidence": "read it", "consumed": True, "output": "out_" + f["node"],
-         "revision": f["revision"], "current": True, "value": "v-" + f["node"]}
+         "revision": f["revision"], "current": True, "value": "v-" + f["node"], "missing": []}
     p.update(over)
     return p
 
@@ -56,3 +57,14 @@ def drive(box, order_seed=None, max_calls=None):
         if max_calls and n >= max_calls:
             break
     return n
+
+
+def with_needs(w, port="in"):
+    """Every released node receives its parents' slices on one port and requires it (the receiver's needed field)."""
+    for wr in w["wires"]:
+        for r in wr["releases"]:
+            w["nodes"][r]["needs"] = {port: list(wr["lights"])}
+            w["nodes"][r]["require"] = [port]
+            w["nodes"][r]["in"] = ["in.fields"]
+            w["nodes"][r]["checks"] = list(w["nodes"][r]["checks"]) + ["R.missing"]
+    return w

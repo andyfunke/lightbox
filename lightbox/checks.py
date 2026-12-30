@@ -73,6 +73,35 @@ def admit_ok(c):
     return None if e == [] else "spec not admitted: %s" % (e,)
 
 
+def _empty(v):
+    return v is None or v == "" or v == [] or v == {}
+
+
+def in_fields(c):
+    """Charge gate on the receiving wire: every field the receiver needs is present and valid in what arrives."""
+    got = c.frame.get("needs", {})
+    for p in c.spec.get("require", ()):
+        v = got.get(p)
+        if p not in got or _empty(v) or (isinstance(v, dict) and v and all(_empty(x) for x in v.values())):
+            return "missing field %s on the wire into %s" % (p, c.node)
+        inner = v.get("shapes") if isinstance(v, dict) else None
+        if p == "shapes" and _empty((inner or {}).get("definitions") if isinstance(inner, dict) else None):
+            return "missing field shapes (no definitions) on the wire into %s" % c.node
+
+
+def r_missing(c):
+    m = c.payload.get("missing")
+    if not isinstance(m, list) or not all(isinstance(x, str) and x for x in m):
+        return "reply lacks the `missing` list (use [] when nothing is missing)"
+    if m:
+        return "missing: %s" % (m,)
+
+
+def ports_ok(c):
+    m = _v(c).get("missing")
+    return None if m == [] else "shapes not usable: %s" % (m,)
+
+
 def cases_cover(c):
     v = _v(c)
     if not v.get("sentences"):
@@ -130,7 +159,7 @@ def root_green(c):
 
 
 CHECKS = {"R.bound": r_bound, "R.output": r_output, "R.revision": r_revision, "R.current": r_current,
-          "shape": lambda c: None, "admit.ok": admit_ok, "cases.cover": cases_cover, "tests.frozen": tests_frozen,
+          "shape": lambda c: None, "admit.ok": admit_ok, "ports.ok": ports_ok, "in.fields": in_fields, "R.missing": r_missing, "cases.cover": cases_cover, "tests.frozen": tests_frozen,
           "code.ok": code_ok, "wire.ok": wire_ok, "suite.green": suite_green, "gates.pass": gates_pass,
           "findings.ok": findings_ok, "root.green": root_green}
 
@@ -143,16 +172,22 @@ def _first_card(box, text):
 
 
 def red_owner(c):
+    """Each red goes to the card its test file belongs to. A red in the ROOT test goes to the cards named in its text
+    (the modules whose interface it crosses), or to every card when none is named. Every such card is healed."""
     v = (c.payload or {}).get("value") or {}
+    cards = c.box.W["scopes"]["cards"]
+    own = set()
     for r in v.get("red", []):
         f = r.get("file", "")
-        for card in c.box.W["scopes"]["cards"]:
-            if f.endswith("test_%s.py" % card.lower()):
-                return "code:" + card
-        o = _first_card(c.box, r.get("text", ""))
-        if o:
-            return o
-    return None
+        card = next((k for k in cards if f.endswith("test_%s.py" % k.lower())), None)
+        if card:
+            own.add(card)
+            continue
+        text = r.get("text", "")
+        hit = [k for k in cards if c.box.nodes["code:" + k]["loaded"]["allowed_files"][0][:-3] in text]
+        own.update(hit or cards)
+    out = ["code:" + k for k in cards if k in own]
+    return out or None
 
 
 def gate_owner(c):

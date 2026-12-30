@@ -40,7 +40,13 @@ def admit(f, h):
 
 
 def port_contract(f, h):
-    return {"ports": ["%s>%s" % tuple(e) for e in f["loaded"]["crossings"]]}
+    """Extract the shapes section of the spec; plain code checks it. Every cross-card edge needs named, valid definitions."""
+    from .shapes import problems
+    s = f["loaded"]["spec"]
+    sh = s.get("shapes") or {}
+    edges = [tuple(e) for e in f["loaded"]["crossings"]]
+    missing = problems(sh, s["cards"], edges, sh.get("outputs")) if edges else []
+    return {"ports": ["%s>%s" % e for e in edges], "shapes": {"definitions": sh.get("definitions") or {}, "edges": sh.get("edges") or {}}, "missing": missing}
 
 
 def epochs(f, h):
